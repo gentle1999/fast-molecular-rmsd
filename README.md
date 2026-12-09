@@ -2,7 +2,7 @@
 
 [![CI on main](https://github.com/gentle1999/fast-molecular-rmsd/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/gentle1999/fast-molecular-rmsd/actions/workflows/test.yml?query=branch%3Amain)
 [![Type checker: ty](https://img.shields.io/badge/type%20checker-ty-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/.github/workflows/test.yml)
-[![PyPI: pending first release](https://img.shields.io/badge/PyPI-pending%20first%20release-lightgrey)](https://pypi.org/search/?q=fast-molecular-rmsd)
+[![PyPI version](https://img.shields.io/pypi/v/fast-molecular-rmsd)](https://pypi.org/project/fast-molecular-rmsd/)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/pyproject.toml)
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/LICENSE)
 
