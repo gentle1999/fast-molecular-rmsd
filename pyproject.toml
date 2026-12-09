@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77", "wheel", "pybind11>=2.13"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fast-molecular-rmsd"
+version = "0.1.0"
+description = "Batched molecular RMSD with independent reflection and same-element matching"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "licenses/*"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "packaging>=23"]
+
+[project.optional-dependencies]
+torch = ["torch>=2.2"]
+test = ["pytest>=8"]
+oracle = ["pymatgen>=2024.5"]
+
+[project.urls]
+Repository = "https://github.com/gentle1999/fast-molecular-rmsd"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
