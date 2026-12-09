@@ -7,7 +7,7 @@ import multiprocessing as mp
 import os
 import sys
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack, contextmanager
@@ -45,8 +45,9 @@ class OnlineRMSDWorkers:
                     raise
                 self.stack.close()
                 self.pool = self.stack.enter_context(ThreadPoolExecutor(self.workers))
-                warnings.warn(f"RMSD process workers unavailable ({error}); using CPU threads.", RuntimeWarning,
-                              stacklevel=3)
+                warnings.warn(
+                    f"RMSD process workers unavailable ({error}); using CPU threads.", RuntimeWarning, stacklevel=3
+                )
                 return score(self.pool)
 
 
@@ -54,7 +55,9 @@ RMSDExecutor = Executor | OnlineRMSDWorkers
 
 
 @contextmanager
-def rmsd_worker_pool(policy: RMSDPolicy, repeats: int, *, local_ranks: int = 1) -> Iterator[OnlineRMSDWorkers | None]:
+def rmsd_worker_pool(
+    policy: RMSDPolicy, repeats: int, *, local_ranks: int = 1
+) -> Generator[OnlineRMSDWorkers | None, None, None]:
     """Reuse CPU workers for UniTS matching. Start them only when multiple candidates actually need scoring."""
     if repeats <= 1 or not policy.same_element_permutation or policy.matcher != "units-upstream":
         yield None

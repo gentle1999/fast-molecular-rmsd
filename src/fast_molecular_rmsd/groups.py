@@ -16,7 +16,10 @@ def _score_candidates(task, *, policy):
 
 
 def iter_rmsd_chunks(
-    groups: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]], policy: RMSDPolicy, *, jobs: int = 1,
+    groups: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]],
+    policy: RMSDPolicy,
+    *,
+    jobs: int = 1,
 ) -> Iterator[tuple[int, slice, np.ndarray]]:
     """Yield (group index, candidate slice, scores) for (reference, candidates, atoms) groups in order."""
     if jobs < 1:

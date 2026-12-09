@@ -1,3 +1,0 @@
-graft tests
-graft benchmarks
-global-exclude *.py[cod]

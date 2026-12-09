@@ -4,6 +4,8 @@ import pytest
 from fast_molecular_rmsd import RMSDPolicy, molecular_rmsd, molecular_rmsd_many
 from fast_molecular_rmsd import rmsd as metrics
 
+from .reference.units_rmsd_compat import calc_rmsd
+
 
 @pytest.mark.parametrize("reflect", [False, True])
 @pytest.mark.parametrize("permute", [False, True])
@@ -40,18 +42,15 @@ def test_prefix_filter_agrees_with_svd_and_preserves_threshold_ties():
 
 
 def test_many_compatible_with_oracle_and_numpy_fallback(monkeypatch):
-    pytest.importorskip("pymatgen.core.molecule_matcher")
-    from .reference.units_rmsd_compat import calc_rmsd
-
     reference = np.random.default_rng(19).normal(size=(10, 3))
     atoms = np.array([6] * 8 + [1, 8], dtype=np.uint8)
     swapped = reference[[2, 1, 0, 3, 4, 5, 6, 7, 8, 9]]
     candidates = np.stack([swapped * [1, 1, -1], swapped * 8, reference])
     policy = RMSDPolicy(True, True, timeout=None)
     expected = [calc_rmsd(atoms, reference, p, timeout=None) for p in candidates]
-    np.testing.assert_allclose(molecular_rmsd_many(reference, candidates, atoms, policy), expected, atol=1e-10)
+    np.testing.assert_allclose(molecular_rmsd_many(reference, candidates, atoms, policy), expected, rtol=0, atol=1e-10)
     monkeypatch.setattr(metrics, "_prefix_mask", None)
-    np.testing.assert_allclose(molecular_rmsd_many(reference, candidates, atoms, policy), expected, atol=1e-10)
+    np.testing.assert_allclose(molecular_rmsd_many(reference, candidates, atoms, policy), expected, rtol=0, atol=1e-10)
 
 
 def test_worker_resource_error_retries_group_and_reuses_threads(monkeypatch):
@@ -62,9 +61,11 @@ def test_worker_resource_error_retries_group_and_reuses_threads(monkeypatch):
     from fast_molecular_rmsd import rmsd_workers
 
     starts = []
+
     def exhausted(*args, **kwargs):
         starts.append(1)
         raise OSError(errno.EMFILE, "worker file limit")
+
     monkeypatch.setattr(rmsd_workers, "ProcessPoolExecutor", exhausted)
     with ExitStack() as stack:
         workers = rmsd_workers.OnlineRMSDWorkers(2, stack)
@@ -77,15 +78,12 @@ def test_worker_resource_error_retries_group_and_reuses_threads(monkeypatch):
 
 
 def test_threshold_search_and_fallback_against_pymatgen():
-    pytest.importorskip("pymatgen.core.molecule_matcher")
-    from .reference.units_rmsd_compat import calc_rmsd
-
     rng = np.random.default_rng(31)
     atoms = np.array([6] * 8 + [1, 8])
     truth = rng.normal(size=(10, 3))
     for pred, expected_branch in [(truth.copy(), "genetic"), (truth * 9, "hungarian-pruned")]:
         pred[[0, 1]] = pred[[1, 0]]
         branches = []
-        actual = molecular_rmsd(pred, truth, atoms, RMSDPolicy(True, True), branches=branches)
+        actual = molecular_rmsd(pred, truth, atoms, RMSDPolicy(True, True, timeout=None), branches=branches)
         assert expected_branch in branches
-        assert actual == pytest.approx(calc_rmsd(atoms, truth, pred, timeout=10), abs=1e-10)
+        assert actual == pytest.approx(calc_rmsd(atoms, truth, pred), rel=0, abs=1e-10)

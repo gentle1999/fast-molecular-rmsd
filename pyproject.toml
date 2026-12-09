@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=77", "wheel", "pybind11>=2.13"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=1.0", "pybind11>=2.13", "setuptools-scm>=8"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "fast-molecular-rmsd"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Batched molecular RMSD with independent reflection and same-element matching"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,17 +14,44 @@ dependencies = ["numpy>=1.24", "scipy>=1.10", "packaging>=23"]
 
 [project.optional-dependencies]
 torch = ["torch>=2.2"]
-test = ["pytest>=8"]
+test = ["pytest>=8", "pymatgen>=2024.5"]
 oracle = ["pymatgen>=2024.5"]
 
 [project.urls]
 Repository = "https://github.com/gentle1999/fast-molecular-rmsd"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[dependency-groups]
+dev = ["pytest>=8", "pymatgen>=2024.5", "ruff", "torch>=2.2", "ty"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+wheel.packages = ["src/fast_molecular_rmsd"]
+wheel.exclude = ["**/*.cpp"]
+
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.setuptools_scm"
+
+[tool.setuptools_scm]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "src/fast_molecular_rmsd/*.cpp" },
+    { git = { commit = true, tags = true } },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ty.src]
+include = ["src"]
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["torch"]

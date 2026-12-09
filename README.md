@@ -1,83 +1,102 @@
 # fast-molecular-rmsd
 
-Score K candidate molecular geometries against one reference in ångströms.
-The two switches independently control whole-molecule reflection and permutations of atoms of the same element.
-The default uses a proper Kabsch rotation with fixed atom correspondence.
+[![CI on main](https://github.com/gentle1999/fast-molecular-rmsd/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/gentle1999/fast-molecular-rmsd/actions/workflows/test.yml?query=branch%3Amain)
+[![Type checker: ty](https://img.shields.io/badge/type%20checker-ty-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/.github/workflows/test.yml)
+[![PyPI: pending first release](https://img.shields.io/badge/PyPI-pending%20first%20release-lightgrey)](https://pypi.org/search/?q=fast-molecular-rmsd)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/pyproject.toml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/LICENSE)
+
+A fast batch calculator for pymatgen's molecular RMSD (Å). Score many candidate geometries against one
+reference using fixed atom correspondence or same-element matching.
 
 ## Install
 
-Python 3.10 or later:
-
 ```sh
-python -m pip install "git+https://github.com/gentle1999/fast-molecular-rmsd.git"
+pip install fast-molecular-rmsd
 ```
 
-NumPy and SciPy provide the CPU implementation. A C++14 compiler enables the optional FP64 prefix filter.
-Without a compiler the same search uses NumPy SVD. Call `prefix_backend()` to see which filter is active.
-Install the `torch` extra for tensor inputs, or use an existing PyTorch installation matched to your device.
-Ascend additionally requires a compatible torch-npu and CANN runtime.
-
-## Shared-reference scoring
+## Minimal example
 
 ```python
 import numpy as np
-from fast_molecular_rmsd import RMSDPolicy, molecular_rmsd_many
+from fast_molecular_rmsd import molecular_rmsd_many
 
-reference = np.array([[0., 0., 0.], [1., 0., 0.], [0., 2., 0.], [0., 0., 3.]])
-atoms = np.array([6, 1, 1, 8])  # atomic numbers in input row order
-candidates = np.stack([reference + 2, reference[[0, 2, 1, 3]]])
-policy = RMSDPolicy(allow_reflection=False, same_element_permutation=True)
-scores = molecular_rmsd_many(reference, candidates, atoms, policy)
-assert scores.shape == (2,) and max(scores) < 1e-10
+reference = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+candidates = np.stack([reference + 3, reference * 2])
+scores = molecular_rmsd_many(reference, candidates)
+np.testing.assert_allclose(scores, [0.0, 0.5], atol=1e-12)
 ```
 
-Inputs have shapes `[N, 3]`, `[K, N, 3]`, and `[N]`. Every candidate uses the reference element row sequence.
-Scores follow candidate input order. Each score is the square root of the mean **squared Euclidean distance per atom**.
-NumPy scores are FP64. Tensor results follow the candidates' device and dtype.
-For one pair use `molecular_rmsd(candidate, reference, atoms, policy)`.
+## Performance and numerical agreement
 
-| Option | Disabled | Enabled |
-| --- | --- | --- |
-| `allow_reflection` | Proper rotation only | Score both parities |
-| `same_element_permutation` | Preserve row identity | Search assignments within each element |
+The serial pymatgen comparison and the parallel benchmark use the same 200 candidates from 20
+references (10–231 atoms), selected from a 4,400-candidate UniTS run.
+All timing runs used the stored coordinates with **no search time limit** on a Kunpeng 920 CPU with one BLAS
+thread (NumPy 2.4.6, pymatgen-core 2026.10.31). Totals exclude XYZ file loading.
 
-With reordering enabled, the default `matcher="units-upstream"` follows the UniTS evaluation strategy.
-It enumerates small permutation spaces and otherwise searches prefixes with a 0.5 Å threshold, falling back to
-principal-axis alignment and element-wise Hungarian assignment. The prefix cutoff and wall-clock timeout can
-affect the selected assignment. This policy does not promise a global minimum over all permutations.
-By default each candidate and parity has a 10-second search budget. Use `timeout=None` to disable the time limit.
-The installed pymatgen version, if present, selects the historical coordinate-wise prefix threshold for releases
-before 2026.5.18. Without pymatgen the molecular threshold applies. Element assignments use geometry and species,
-so they may exchange atoms with different bonding environments.
+| Calculation | Candidates | This library (total ms) | pymatgen reference (total ms) | Speedup | Max absolute RMSD difference (Å) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full UniTS workflow | 200 | 17,185 | 2,120,443 | **123.39×** | 1.33e-15 |
+| Kabsch (fixed order) | 200 | 5.677 | 78.374 | 13.81× | 6.22e-15 |
+| Brute-force | 20/200 | 202.822 | 2,968.496 | 14.64× | 8.88e-16 |
+| GeneticOrderMatcher | 200 (33 matched) | 9,920.748 | 1,083,642.999 | **109.23×** | 3.33e-16 |
+| Hungarian | 200 | 285.167 | 581.764 | 2.04× | 1.78e-15 |
 
-Set `matcher="hungarian"` to use the principal-axis assignment strategy directly.
-Tensor candidates can run the ordered fit or explicit Hungarian path on an accelerator.
-UniTS-compatible prefix scoring uses CPU FP64.
+The full workflow compares the native backend with the UniTS-style pymatgen reference in one warmed,
+serial run with reflection and same-element matching enabled. Both reproduced all 200 archived scores
+within 1e-8 Å. [Run the full workflow](docs/development.md#real-units-timeout-cases)
 
-## Multiple references and repeated calls
+All individual matchers ran with reflection disabled. The genetic row compares the library's prefix search
+with pymatgen's `GeneticOrderMatcher.fit()` in one warmed pass with Hungarian fallback disabled. Both found
+matches for the same 33 candidates at the 0.5 Å threshold. Total time covers all 200 searches, and the
+reported error compares the lowest RMSD for each of the 33 matches.
 
-For offline NumPy data, pass a sequence of `(reference, candidates, atomic_numbers)` tuples to
-`iter_rmsd_chunks(groups, policy, jobs=4)`. It yields `(group_index, candidate_slice, scores)` in input order.
-With multiple workers, compatible matching splits a group's candidates into pairs.
-For latency-sensitive calls use `with rmsd_worker_pool(policy, repeats=10) as pool:` and pass
-`executor=pool` to successive calls to `molecular_rmsd_many`. The first submission starts the workers.
-In a standalone Python script, put multiprocessing calls inside the `if __name__ == "__main__":` entry point.
+Kabsch, brute-force and Hungarian times are medians of seven warmed runs. Each run uses one
+library batch call per reference or one pymatgen `match()` call per candidate with prebuilt molecules
+and matchers. Brute-force covers ten candidates each from references 2106 and 1716 (72 and 2,880
+permutations per candidate, respectively). Each of the other 180 candidates has at least 4,877,107,200
+same-element permutations, making exhaustive enumeration impractical.
+[Run the matcher comparison](docs/development.md#pymatgen-benchmark)
 
-## Verification
+### Parallel scoring on 200 candidates
+
+Times are medians of three unlimited runs of this library's full UniTS workflow. Each parallel run
+submits candidates from all 20 references in a single queue and includes pool startup and shutdown. All worker configurations
+reproduced the 200 serial RMSDs exactly.
+
+| Workers | Process pool (s) | Speedup vs. serial | Thread pool (s) | Speedup vs. serial |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 (serial, no pool) | 17.023 | 1.00× | 17.023 | 1.00× |
+| 2 | 9.552 | 1.78× | 9.791 | 1.74× |
+| 4 | 5.256 | 3.24× | 6.437 | 2.64× |
+| 8 | 4.023 | 4.23× | 7.112 | 2.39× |
+
+The original seven groups accounted for 85% of the time spent scoring all 200 candidates individually.
+For reference 1855, one candidate took 2.364 s out of the group's 2.517 s. In a separate eight-worker
+run, submitting all 200 candidates together reduced process-pool time from 6.814 to 4.041 s
+and thread-pool time from 8.064 to 6.574 s.
+[Run the scheduling comparison](docs/development.md#parallel-scheduling)
+
+Run the example from the repository root:
 
 ```sh
-python -m pip install -e ".[test,oracle]"
-python -m pytest -q
-python benchmarks/score.py --repeats 10
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python examples/parallel.py --workers 2 4 8 --repeats 3
 ```
 
-Optional oracle tests compare individual scores with the upstream-style pymatgen matchers.
-The benchmark prints both native batched and scalar-loop timings and their largest per-candidate difference.
-To exercise Ascend tests set `RMSD_TEST_NPU=1` in an accelerator-enabled environment.
+### Ascend 910B3 numerical regression
 
-## Origin and licensing
+All 33 Ascend tests passed on a 910B3 using the aarch64 wheel with CANN 9.0.0, Python 3.11.15,
+PyTorch 2.9.0+cpu, torch-npu 2.9.0.post6 and pymatgen-core 2026.8.30. The full suite passed
+105 tests and skipped seven CUDA tests because CUDA was unavailable.
 
-Extracted from [UniTS-StereoFlow](https://github.com/gentle1999/UniTS-StereoFlow).
-The package is distributed under [GPL-3.0-only](LICENSE). Element data and matching compatibility work
-retain the [pymatgen notice](licenses/LICENSE-pymatgen). The test reference follows UniTS and retains
-its [MIT notice](licenses/LICENSE-UniTS).
+All 200 real candidates across 20 references met the **2e-5 Å absolute RMSD tolerance** (`rtol=0`)
+in both checks. Fixed-order Kabsch ran on the NPU in FP32 and matched version-normalized pymatgen
+scores. The full UniTS workflow copied the NPU coordinates to the CPU for FP64 same-element matching
+and RMSD scoring, including both mirror orientations. It returned FP32 scores on the NPU and matched
+the archived UniTS values. [Reproduce the Ascend tests](docs/development.md#ascend-hardware-regression)
+
+## Documentation
+
+- [NVIDIA CUDA installation](docs/installation.md#nvidia-cuda) and [Ascend NPU installation](docs/installation.md#ascend-npu)
+- [Scoring, atom matching and parallel processing](docs/usage.md)
+- [Testing, builds, versioning and licensing](docs/development.md)

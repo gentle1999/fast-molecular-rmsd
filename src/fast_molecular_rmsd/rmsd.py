@@ -194,6 +194,29 @@ def _atomic_numbers(atoms, n):
     return atoms.astype(np.intp, copy=False)
 
 
+def _prepare_genetic(reference, candidates, atoms, by_element):
+    """Prepare the thresholded prefix search shared by candidates with one reference."""
+    limit = 0.5 * (np.sqrt(3.0) if _legacy_threshold() else 1.0)
+    choices = [by_element[z] for z in atoms]
+
+    @lru_cache(maxsize=128)
+    def reference_prefix(length):
+        prefix = reference[:length] - reference[:length].mean(axis=0)
+        return prefix, float(np.sum(prefix * prefix))
+
+    # Avoid quadratic screening storage for large structures.
+    rejected = np.zeros(len(candidates), dtype=bool)
+    if 1 < len(reference) <= 1024:
+        rejected = _geometry_rejections(reference, candidates, atoms, list(by_element.values()), limit)
+
+    def search(index, pose, timeout):
+        if rejected[index]:
+            return None, "pruned"
+        return _genetic(pose, choices, reference_prefix, limit, timeout)
+
+    return search
+
+
 def _many_array(reference, candidates, atoms, policy, branches=None):
     """Shared-reference CPU implementation. Optional branch log is candidate-major."""
     from .rmsd_elements import MASSES
@@ -236,27 +259,12 @@ def _many_array(reference, candidates, atoms, policy, branches=None):
     weights = MASSES[atoms]
     mass_centered = q - np.average(q, axis=0, weights=weights)
     reference_axis = _axis(mass_centered, weights)
-    limit = 0.5 * (np.sqrt(3.0) if _legacy_threshold() else 1.0)
-    choices = [by_element[z] for z in atoms]
-
-    @lru_cache(maxsize=128)
-    def reference_prefix(length):
-        prefix = q[:length] - q[:length].mean(axis=0)
-        return prefix, float(np.sum(prefix * prefix))
-
-    # The distance bound is optional. Avoid quadratic screening storage for large structures.
-    rejected = np.zeros(len(ps), dtype=bool)
-    if policy.matcher == "units-upstream" and 1 < len(q) <= 1024:
-        rejected = _geometry_rejections(q, ps, atoms, groups, limit)
+    genetic_search = _prepare_genetic(q, ps, atoms, by_element) if policy.matcher == "units-upstream" else None
     for i, xyz in enumerate(ps):
         for pose in (xyz, xyz * mirror) if policy.allow_reflection else (xyz,):
             value, branch = None, "hungarian"
-            if policy.matcher == "units-upstream":
-                value, branch = (
-                    (None, "pruned")
-                    if rejected[i]
-                    else _genetic(pose, choices, reference_prefix, limit, policy.timeout)
-                )
+            if genetic_search is not None:
+                value, branch = genetic_search(i, pose, policy.timeout)
                 if value is None:
                     branch = f"hungarian-{branch}"
             if value is None:
@@ -268,12 +276,17 @@ def _many_array(reference, candidates, atoms, policy, branches=None):
 
 
 def _cpu_many(reference, candidates, atoms, policy, executor):
-    if (executor is None or not policy.same_element_permutation or policy.matcher != "units-upstream"
-            or np.ndim(candidates) != 3 or len(candidates) < 2):
+    if (
+        executor is None
+        or not policy.same_element_permutation
+        or policy.matcher != "units-upstream"
+        or np.ndim(candidates) != 3
+        or len(candidates) < 2
+    ):
         return _many_array(reference, candidates, atoms, policy)
 
     def dispatch(pool):
-        singles = (candidates[i:i + 1] for i in range(len(candidates)))
+        singles = (candidates[i : i + 1] for i in range(len(candidates)))
         scores = pool.map(_many_array, repeat(reference), singles, repeat(atoms), repeat(policy))
         return np.concatenate(list(scores))
 
@@ -304,18 +317,17 @@ def molecular_rmsd_many(reference, candidates, atoms=None, policy=ORDERED_RMSD, 
         if not bool(torch.isfinite(q).all() & torch.isfinite(candidates).all()):
             raise ValueError("RMSD requires finite coordinates")
         k, n, _ = candidates.shape
-        if policy.same_element_permutation:
-            z = _atomic_numbers(z, n)
+        atomic_numbers = _atomic_numbers(z, n) if policy.same_element_permutation else None
         if not k:
             return candidates.new_empty(0)
         ids = torch.arange(k, device=q.device).repeat_interleave(n)
         dtype = torch.promote_types(torch.float32, torch.promote_types(candidates.dtype, q.dtype))
         pred = candidates.to(dtype).reshape(-1, 3)
         target = q.to(dtype).repeat(k, 1)
-        if policy.same_element_permutation:
+        if atomic_numbers is not None:
             from .torch_assignment import hungarian_batch
 
-            result = hungarian_batch(pred, target, ids, np.tile(z, k), k, policy.allow_reflection)
+            result = hungarian_batch(pred, target, ids, np.tile(atomic_numbers, k), k, policy.allow_reflection)
         else:
             result = _ordered_batch(pred, target, ids, k, policy, None)
         return result.to(candidates.dtype)
@@ -375,7 +387,15 @@ def _ordered_batch(pred, truth, graph, count, policy, ordered_aligned):
 
 
 def molecular_rmsd(
-    pred, truth, atoms=None, policy=ORDERED_RMSD, *, batch=None, ordered_aligned=None, branches=None, executor=None,
+    pred,
+    truth,
+    atoms=None,
+    policy=ORDERED_RMSD,
+    *,
+    batch=None,
+    ordered_aligned=None,
+    branches=None,
+    executor=None,
 ):
     """Score one array pair (float) or a flat tensor batch (one device scalar per graph).
 

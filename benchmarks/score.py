@@ -26,8 +26,10 @@ def main():
     start = perf_counter()
     individual = [molecular_rmsd(p, q, atoms, policy) for p in ps]
     scalar = perf_counter() - start
-    print(f"{prefix_backend()}  K={len(ps)}  batched={batched:.4f}s  scalar={scalar:.4f}s  "
-          f"max_abs_delta={np.max(np.abs(scores - individual)):.3g} Å")
+    print(
+        f"{prefix_backend()}  K={len(ps)}  batched={batched:.4f}s  scalar={scalar:.4f}s  "
+        f"max_abs_delta={np.max(np.abs(scores - individual)):.3g} Å"
+    )
 
 
 if __name__ == "__main__":

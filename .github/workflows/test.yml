@@ -5,14 +5,33 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        extras: [test, "test,oracle,torch"]
+        backend: [numpy, torch]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.11"
-      - if: contains(matrix.extras, 'torch')
-        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: python -m pip install ".[${{ matrix.extras }}]"
-      - run: python -c "from fast_molecular_rmsd import prefix_backend; assert prefix_backend() == 'native'"
-      - run: python -m pytest -q
+      - run: uv sync --locked --no-dev --extra test
+      - if: matrix.backend == 'torch'
+        name: Install development dependencies with CPU PyTorch
+        run: |
+          uv export --locked --no-emit-project --no-hashes --quiet --output-file "$RUNNER_TEMP/constraints.txt"
+          uv pip install --torch-backend cpu --constraint "$RUNNER_TEMP/constraints.txt" --group dev
+      - if: matrix.backend == 'torch'
+        run: |
+          uv run --no-sync python -c "import torch"
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+          uv run --no-sync ty check
+          uv build
+      - run: uv run --no-sync python -c "from fast_molecular_rmsd import prefix_backend; assert prefix_backend() == 'native'"
+      - run: uv run --no-sync pytest -q
+      - if: matrix.backend == 'torch'
+        name: Check both sides of the pymatgen RMSD formula fix
+        run: |
+          for core_version in 2026.5.17 2026.5.18; do
+            uv pip install 'pymatgen==2026.5.4' "pymatgen-core==$core_version"
+            uv run --no-sync pytest -q tests/test_pymatgen_rmsd.py tests/test_arrays.py
+          done

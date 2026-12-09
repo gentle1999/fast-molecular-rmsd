@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.15...4.0)
+project(fast_molecular_rmsd LANGUAGES NONE)
+
+include(CheckLanguage)
+check_language(CXX)
+if(NOT CMAKE_CXX_COMPILER)
+  message(STATUS "Using the NumPy prefix filter (no C++ compiler)")
+  return()
+endif()
+
+enable_language(CXX)
+find_package(Python COMPONENTS Interpreter Development.Module)
+if(NOT Python_FOUND OR NOT "cxx_std_14" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+  message(STATUS "Using the NumPy prefix filter (Python development headers and C++14 required)")
+  return()
+endif()
+
+find_package(pybind11 CONFIG REQUIRED)
+pybind11_add_module(_rmsd_prefix src/fast_molecular_rmsd/_rmsd_prefix.cpp)
+target_compile_features(_rmsd_prefix PRIVATE cxx_std_14)
+install(TARGETS _rmsd_prefix DESTINATION fast_molecular_rmsd)

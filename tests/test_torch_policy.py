@@ -6,6 +6,7 @@ import pytest
 from scipy.optimize import linear_sum_assignment
 
 from fast_molecular_rmsd.rmsd import RMSDPolicy, molecular_rmsd
+
 torch = pytest.importorskip("torch")
 assignment = pytest.importorskip("fast_molecular_rmsd.torch_assignment")
 hungarian_batch = assignment.hungarian_batch

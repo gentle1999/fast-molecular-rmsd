@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.11"
+      - name: Read the public package version from the release tag
+        id: version
+        run: |
+          uv run --no-project --with packaging python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from packaging.version import Version
+
+          version = Version(os.environ["GITHUB_REF_NAME"])
+          if version.local is not None:
+              raise SystemExit("PyPI release tags must use a public version (for example, v1.2.3)")
+          print(f"version={version}")
+          PY
+      - name: Build the tagged source distribution
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_FAST_MOLECULAR_RMSD: ${{ steps.version.outputs.version }}
+        run: |
+          uv build --sdist --out-dir dist
+          test -f "dist/fast_molecular_rmsd-${SETUPTOOLS_SCM_PRETEND_VERSION_FOR_FAST_MOLECULAR_RMSD}.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    needs: sdist
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-sdist
+          path: dist
+      - uses: pypa/cibuildwheel@v4.3.5
+        with:
+          package-dir: dist/fast_molecular_rmsd-${{ needs.sdist.outputs.version }}.tar.gz
+        env:
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+          CIBW_BUILD: "cp3[0-9][0-9]-manylinux_*"
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          CIBW_TEST_COMMAND: >-
+            python -c "from importlib.metadata import version; from fast_molecular_rmsd import prefix_backend;
+            assert version('fast-molecular-rmsd') == '${{ needs.sdist.outputs.version }}';
+            assert prefix_backend() == 'native'"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-wheels-${{ matrix.arch }}
+          path: wheelhouse/*manylinux*${{ matrix.arch }}.whl
+          if-no-files-found: error
+
+  publish:
+    needs: [sdist, wheels]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/fast-molecular-rmsd
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
