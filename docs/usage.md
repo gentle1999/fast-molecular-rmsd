@@ -24,7 +24,7 @@ For one pair use `molecular_rmsd(candidate, reference, atoms, policy)`.
 
 ## Choosing a matcher
 
-| README row | How to call it |
+| Calculation | How to call it |
 | --- | --- |
 | Full UniTS workflow | Use the policy in the example above. It allows reflection, matches atoms within each element and runs the prefix search without a time limit. |
 | Kabsch | Call `molecular_rmsd_many(reference, candidates)` with the defaults for fixed atom correspondence. |
@@ -51,9 +51,25 @@ The installed pymatgen version, if present, selects the historical coordinate-wi
 before 2026.5.18. Without pymatgen the molecular threshold applies. Element assignments use geometry and species,
 so they may exchange atoms with different bonding environments.
 
-Set `matcher="hungarian"` to use the principal-axis assignment strategy directly.
-Tensor candidates can run the ordered fit or explicit Hungarian path on an accelerator.
-UniTS-compatible prefix scoring uses CPU FP64.
+### Orientation and reproducibility
+
+Both `matcher="hungarian"` and the UniTS Hungarian fallback express each mass-centered geometry
+in a right-handed principal frame. The matcher tries all four proper axis sign choices, assigns
+atoms within each element and keeps the smallest Kabsch RMSD. With `allow_reflection=True` it
+also tries the four mirrored orientations. For repeated principal moments, the farthest site
+and the site farthest from its axis define the frame. Ties follow input order. Linear molecules
+need only one axis. FP64 assignment costs are rounded to 11 decimal places to stabilize symmetry
+ties. The final fit uses unrounded coordinates.
+
+Tensor candidates can run ordered fits and explicit Hungarian matching on an accelerator.
+Ambiguous frames are resolved on CPU in FP64. UniTS prefix scoring also uses CPU FP64.
+Use `timeout=None` to keep elapsed time from changing the search path across runs.
+
+To replay version 0.1.0 or the archived pymatgen comparisons, add `legacy_orientation=True` to
+the policy and use the original coordinate orientations. This selects the CPU single-axis
+algorithm, which leaves a free rotation about the aligned axis and can change the assignment
+when an input rotates. `policy.metadata()` records this option. Fixed-order fits, exhaustive
+search and successful prefix matches are unchanged.
 
 ## Multiple references and repeated calls
 

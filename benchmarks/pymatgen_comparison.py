@@ -126,7 +126,9 @@ def main():
     benchmark(KabschMatcher, RMSDPolicy(timeout=None), groups)
     benchmark(BruteForceOrderMatcher, RMSDPolicy(same_element_permutation=True, timeout=None), brute_groups)
     benchmark(
-        HungarianOrderMatcher, RMSDPolicy(same_element_permutation=True, matcher="hungarian", timeout=None), groups
+        HungarianOrderMatcher,
+        RMSDPolicy(same_element_permutation=True, matcher="hungarian", timeout=None, legacy_orientation=True),
+        groups,
     )
 
 

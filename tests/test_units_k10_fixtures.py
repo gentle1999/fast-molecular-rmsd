@@ -59,7 +59,7 @@ def load_group(group):
 @pytest.mark.parametrize("group", GROUPS, ids=[str(g["comparison_index"]) for g in GROUPS])
 def test_completed_search(group):
     atoms, reference, candidates = load_group(group)
-    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, timeout=None)
+    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, legacy_orientation=True, timeout=None)
     scores = molecular_rmsd_many(reference, candidates, atoms, policy)
     for score, case in zip(scores, group["candidates"], strict=True):
         expected = case.get("oracle_120s_A", case["oracle_10s_A"])
@@ -82,7 +82,7 @@ def test_ascend_real_candidates(group):
     kabsch = KabschMatcher(Molecule(atoms, reference))
     ordered = [normalize_pymatgen_rmsd(kabsch.match(Molecule(atoms, xyz))[-1]) for xyz in candidates]
     archived = [case.get("oracle_120s_A", case["oracle_10s_A"]) for case in group["candidates"]]
-    units = RMSDPolicy(allow_reflection=True, same_element_permutation=True, timeout=None)
+    units = RMSDPolicy(allow_reflection=True, same_element_permutation=True, legacy_orientation=True, timeout=None)
     for policy, expected in [(RMSDPolicy(), ordered), (units, archived)]:
         scores = molecular_rmsd_many(target, poses, atoms, policy)
         assert scores.device == poses.device and scores.dtype == torch.float32
@@ -96,7 +96,22 @@ def test_expired_search_uses_hungarian(comparison_index, case):
     species, candidate = read_xyz(folder / f"repeat-{case['repeat']}.xyz")
     np.testing.assert_array_equal(species, atoms)
     branches = []
-    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, timeout=0)
+    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, legacy_orientation=True, timeout=0)
     score = molecular_rmsd(candidate, reference, atoms, policy, branches=branches)
     assert branches == ["hungarian-timeout", "hungarian-timeout"]
     assert score == pytest.approx(case["forced_timeout_A"], rel=0, abs=1e-8)
+
+
+@pytest.mark.parametrize("index", [831, 1693, 1855])
+def test_hungarian_rigid_motions_on_real_candidates(index):
+    from scipy.spatial.transform import Rotation
+
+    atoms, reference, candidates = load_group(next(g for g in GROUPS if g["comparison_index"] == index))
+    rng = np.random.default_rng(index)
+    rotated = candidates @ Rotation.random(len(candidates), random_state=rng).as_matrix()
+    rotated += rng.normal(size=(len(candidates), 1, 3))
+    target = reference @ Rotation.random(random_state=rng).as_matrix() + [7, -1, 3]
+    policy = RMSDPolicy(same_element_permutation=True, matcher="hungarian")
+    expected = molecular_rmsd_many(reference, candidates, atoms, policy)
+    actual = molecular_rmsd_many(target, rotated, atoms, policy)
+    np.testing.assert_allclose(actual, expected, atol=1e-9, rtol=0)

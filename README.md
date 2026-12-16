@@ -6,7 +6,7 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/pyproject.toml)
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue)](https://github.com/gentle1999/fast-molecular-rmsd/blob/main/LICENSE)
 
-A fast batch calculator for pymatgen's molecular RMSD (Å). Score many candidate geometries against one
+A fast batch calculator for molecular RMSD (Å). Score many candidate geometries against one
 reference using fixed atom correspondence or same-element matching.
 
 ## Install
@@ -27,7 +27,18 @@ scores = molecular_rmsd_many(reference, candidates)
 np.testing.assert_allclose(scores, [0.0, 0.5], atol=1e-12)
 ```
 
+## Same-element matching
+
+With `RMSDPolicy(same_element_permutation=True)`, Hungarian assignment now uses a full molecular
+frame so independent rotations of the input geometries preserve the fit. Reflection stays disabled
+unless requested. Scores can change relative to version 0.1.0, including when prefix search falls
+back to Hungarian assignment. [Choosing a matcher](docs/usage.md#choosing-a-matcher) explains the
+search limits and how to replay older scores.
+
 ## Performance and numerical agreement
+
+These historical measurements use the single-axis pymatgen convention. The comparison scripts
+select `legacy_orientation=True` to reproduce them. The timings below apply to that convention.
 
 The serial pymatgen comparison and the parallel benchmark use the same 200 candidates from 20
 references (10–231 atoms), selected from a 4,400-candidate UniTS run.

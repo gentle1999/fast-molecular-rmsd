@@ -104,5 +104,10 @@ def test_scalar_and_batched_rmsd_against_pymatgen(backend, matcher_class, permut
             score = min(score, reflected_score)
         expected.append(normalize_pymatgen_rmsd(score))
 
-    policy = RMSDPolicy(allow_reflection=allow_reflection, same_element_permutation=permute, matcher=matcher)
+    policy = RMSDPolicy(
+        allow_reflection=allow_reflection,
+        same_element_permutation=permute,
+        matcher=matcher,
+        legacy_orientation=matcher == "hungarian",
+    )
     assert_rmsd_scores(backend, reference, candidates, atoms, policy, expected)

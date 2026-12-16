@@ -56,6 +56,10 @@ The full suite on this host passed 105 tests and skipped the seven CUDA cases.
 
 ## pymatgen benchmark
 
+The benchmark scripts and the parallel example select `legacy_orientation=True` for historical
+pymatgen agreement. The default orientation is tested separately in
+[`test_rotation_invariance.py`](../tests/test_rotation_invariance.py) and on real UniTS candidates.
+
 From the checkout with the development environment activated, run
 
 ```sh

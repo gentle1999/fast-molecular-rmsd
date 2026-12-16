@@ -46,7 +46,7 @@ def test_many_compatible_with_oracle_and_numpy_fallback(monkeypatch):
     atoms = np.array([6] * 8 + [1, 8], dtype=np.uint8)
     swapped = reference[[2, 1, 0, 3, 4, 5, 6, 7, 8, 9]]
     candidates = np.stack([swapped * [1, 1, -1], swapped * 8, reference])
-    policy = RMSDPolicy(True, True, timeout=None)
+    policy = RMSDPolicy(True, True, timeout=None, legacy_orientation=True)
     expected = [calc_rmsd(atoms, reference, p, timeout=None) for p in candidates]
     np.testing.assert_allclose(molecular_rmsd_many(reference, candidates, atoms, policy), expected, rtol=0, atol=1e-10)
     monkeypatch.setattr(metrics, "_prefix_mask", None)
@@ -84,6 +84,8 @@ def test_threshold_search_and_fallback_against_pymatgen():
     for pred, expected_branch in [(truth.copy(), "genetic"), (truth * 9, "hungarian-pruned")]:
         pred[[0, 1]] = pred[[1, 0]]
         branches = []
-        actual = molecular_rmsd(pred, truth, atoms, RMSDPolicy(True, True, timeout=None), branches=branches)
+        actual = molecular_rmsd(
+            pred, truth, atoms, RMSDPolicy(True, True, timeout=None, legacy_orientation=True), branches=branches
+        )
         assert expected_branch in branches
         assert actual == pytest.approx(calc_rmsd(atoms, truth, pred), rel=0, abs=1e-10)

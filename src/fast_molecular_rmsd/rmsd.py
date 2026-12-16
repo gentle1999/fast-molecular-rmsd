@@ -25,10 +25,13 @@ except ImportError:  # Source checkouts and installations without a C++ compiler
 
 @dataclass(frozen=True)
 class RMSDPolicy:
+    """Use legacy_orientation only to replay the orientation-sensitive single-axis matcher."""
+
     allow_reflection: bool = False
     same_element_permutation: bool = False
     matcher: str = "units-upstream"
     timeout: float | None = 10.0
+    legacy_orientation: bool = False
 
     def __post_init__(self):
         if self.matcher not in {"units-upstream", "hungarian"}:
@@ -40,6 +43,7 @@ class RMSDPolicy:
         return dict(
             allow_reflection=self.allow_reflection,
             same_element_permutation=self.same_element_permutation,
+            legacy_orientation=self.legacy_orientation,
             matching_policy=self.matcher if self.same_element_permutation else "ordered",
             timeout_seconds=self.timeout
             if self.same_element_permutation and self.matcher == "units-upstream"
@@ -140,7 +144,7 @@ def _axis_rotation(a, b):
     return np.eye(3) + skew + skew @ skew * ((1 - a @ b) / (x * x + y * y + z * z))
 
 
-def _hungarian(pred, centered_reference, reference_axis, weights, groups):
+def _legacy_hungarian(pred, centered_reference, reference_axis, weights, groups):
     from scipy.optimize import linear_sum_assignment
     from scipy.spatial.distance import cdist
 
@@ -155,6 +159,61 @@ def _hungarian(pred, centered_reference, reference_axis, weights, groups):
             order[group] = group[columns]
         scores.append(_scores(p[order], centered_reference))
     return float(min(scores))
+
+
+# A right-handed frame has four possible choices of principal-axis signs.
+# Reflection, if requested, is a separate trial in the caller.
+_PROPER_SIGNS = ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
+
+
+def _anchor_frame(xyz):
+    """Resolve repeated moments using molecular directions, never laboratory axes."""
+
+    def longest(rows):
+        lengths = np.linalg.norm(rows, axis=1)
+        length = lengths.max()
+        # Keep the first site in an exact tie despite roundoff from a rotation.
+        i = np.argmax(lengths >= length * (1 - 1e-12))
+        return rows[i], lengths[i]
+
+    first, scale = longest(xyz)
+    if not scale:
+        return np.zeros_like(xyz)
+    x = first / scale
+    along = xyz @ x
+    second, length = longest(xyz - along[:, None] * x)
+    if length <= scale * 1e-12:
+        return np.column_stack((along, np.zeros((len(xyz), 2))))
+    z = np.cross(x, second)
+    z /= np.linalg.norm(z)
+    return xyz @ np.column_stack((x, np.cross(z, x), z))
+
+
+def _principal_coordinates(xyz, weights):
+    """Express mass-centered sites in a proper molecular frame, up to even sign flips."""
+    values, basis = np.linalg.eigh((xyz.T * weights) @ xyz)
+    if np.min(np.diff(values)) <= np.sqrt(np.finfo(float).eps) * values[-1]:
+        return _anchor_frame(xyz)
+    x, y = basis[:, 2], basis[:, 1]
+    return xyz @ np.column_stack((x, y, np.cross(x, y)))
+
+
+def _hungarian(pred, reference, target_frame, weights, groups):
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+
+    centered = pred - np.average(pred, axis=0, weights=weights)
+    local = _principal_coordinates(centered, weights)
+    trials = local[None] * np.asarray(_PROPER_SIGNS)[:, None]
+    orders = np.tile(np.arange(len(pred)), (len(trials), 1))
+    for group in groups:
+        if len(group) < 2:
+            continue
+        for order, pose in zip(orders, trials, strict=True):
+            cost = cdist(target_frame[group], pose[group])
+            # Keep exact symmetry ties stable. Only assignment costs are rounded.
+            order[group] = group[linear_sum_assignment(cost.round(11))[1]]
+    return float(_scores(centered[orders], reference).min())
 
 
 def _geometry_rejections(reference, candidates, atoms, groups, limit):
@@ -258,7 +317,12 @@ def _many_array(reference, candidates, atoms, policy, branches=None):
 
     weights = MASSES[atoms]
     mass_centered = q - np.average(q, axis=0, weights=weights)
-    reference_axis = _axis(mass_centered, weights)
+    if policy.legacy_orientation:
+        frame = _axis(mass_centered, weights)
+        assign = _legacy_hungarian
+    else:
+        frame = _principal_coordinates(mass_centered, weights)
+        assign = _hungarian
     genetic_search = _prepare_genetic(q, ps, atoms, by_element) if policy.matcher == "units-upstream" else None
     for i, xyz in enumerate(ps):
         for pose in (xyz, xyz * mirror) if policy.allow_reflection else (xyz,):
@@ -268,7 +332,7 @@ def _many_array(reference, candidates, atoms, policy, branches=None):
                 if value is None:
                     branch = f"hungarian-{branch}"
             if value is None:
-                value = _hungarian(pose, mass_centered, reference_axis, weights, groups)
+                value = assign(pose, mass_centered, frame, weights, groups)
             result[i] = min(result[i], value)
             if branches is not None:
                 branches.append(branch)
@@ -313,7 +377,9 @@ def molecular_rmsd_many(reference, candidates, atoms=None, policy=ORDERED_RMSD, 
     if q.ndim != 2 or q.shape[1] != 3 or not len(q) or candidates.ndim != 3 or candidates.shape[1:] != q.shape:
         raise ValueError("RMSD requires a nonempty [N,3] reference and [K,N,3] candidates")
     z = atoms.detach().cpu().numpy() if hasattr(atoms, "detach") else atoms
-    if not policy.same_element_permutation or (policy.matcher == "hungarian" and q.device.type != "cpu"):
+    if not policy.same_element_permutation or (
+        policy.matcher == "hungarian" and not policy.legacy_orientation and q.device.type != "cpu"
+    ):
         if not bool(torch.isfinite(q).all() & torch.isfinite(candidates).all()):
             raise ValueError("RMSD requires finite coordinates")
         k, n, _ = candidates.shape
@@ -350,7 +416,7 @@ def _batch_rmsd(pred, truth, batch, policy, *, ordered_aligned=None, executor=No
         if batch.atom_numbers is None:
             raise ValueError("Same-element matching needs atomic numbers")
         atoms = batch.atom_numbers.detach().cpu().numpy()
-        if policy.matcher == "hungarian" and pred.device.type != "cpu":
+        if policy.matcher == "hungarian" and not policy.legacy_orientation and pred.device.type != "cpu":
             from .torch_assignment import hungarian_batch
 
             return hungarian_batch(pred, truth, graph, atoms, count, policy.allow_reflection)

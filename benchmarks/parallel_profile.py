@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
-    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, timeout=None)
+    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, legacy_orientation=True, timeout=None)
     groups = load_groups()
     batches = [[(ref, pose, atoms, policy) for pose in poses] for _, ref, poses, atoms in groups]
     flat = [task for batch in batches for task in batch]
