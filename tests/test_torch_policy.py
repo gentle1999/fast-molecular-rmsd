@@ -90,7 +90,7 @@ def test_assignments_share_size_buckets_across_molecules(monkeypatch, device, re
         len(layouts),
         reflect,
     )
-    trials = 4 if reflect else 2
+    trials = 8 if reflect else 4
     assert sorted(calls) == sorted([(5 * trials, 2, 2), (trials, 3, 3)])
     policy = RMSDPolicy(reflect, True, "hungarian")
     expected = [molecular_rmsd(p[graphs == i], q[graphs == i], atoms[graphs == i], policy) for i in range(len(layouts))]
@@ -124,7 +124,9 @@ def test_npu_hungarian_with_resolved_and_degenerate_axes(reflect):
     cov = centered.transpose(0, 2, 1) @ centered
     inertia = np.trace(cov, axis1=1, axis2=2)[:, None, None] * np.eye(3) - cov
     moments = np.linalg.eigvalsh(inertia)
-    axis = axes.cpu().double().numpy()
+    frames = axes.cpu().double().numpy()
+    np.testing.assert_allclose(np.linalg.det(frames), 1, atol=2e-6)
+    axis = frames[..., 0]
     residual = (inertia @ axis[..., None]).squeeze(-1) - moments[:, :1] * axis
     np.testing.assert_allclose(np.linalg.norm(axis, axis=1), 1, atol=1e-6)
     assert np.all(np.linalg.norm(residual, axis=1) < 2e-6 * moments[:, -1])

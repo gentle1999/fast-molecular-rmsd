@@ -47,7 +47,7 @@ def main():
         parser.error("--workers and --repeats must be positive")
 
     groups = load_groups()
-    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, timeout=None)
+    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, legacy_orientation=True, timeout=None)
     tasks = [(pose, ref, atoms, policy) for _, ref, poses, atoms in groups for pose in poses]
     expected = None
     modes = {"serial": nullcontext}

@@ -33,7 +33,12 @@ def main():
     if uses_legacy_pymatgen_rmsd():
         raise ValueError("The archived scores require the molecular prefix threshold (pymatgen-core >= 2026.5.18)")
 
-    policy = RMSDPolicy(allow_reflection=True, same_element_permutation=True, timeout=None if args.no_timeout else 10)
+    policy = RMSDPolicy(
+        allow_reflection=True,
+        same_element_permutation=True,
+        legacy_orientation=True,
+        timeout=None if args.no_timeout else 10,
+    )
     # Warm both paths on a small pair, outside the timed replay.
     pair = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
     molecular_rmsd_many(pair, pair[None], [1, 1], policy)

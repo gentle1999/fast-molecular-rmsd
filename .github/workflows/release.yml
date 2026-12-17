@@ -47,12 +47,24 @@ jobs:
   wheels:
     needs: sdist
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - platform: manylinux
+            arch: x86_64
             runner: ubuntu-24.04
-          - arch: aarch64
+          - platform: manylinux
+            arch: aarch64
             runner: ubuntu-24.04-arm
+          - platform: macosx
+            arch: x86_64
+            runner: macos-15-intel
+          - platform: macosx
+            arch: arm64
+            runner: macos-latest
+          - platform: win
+            arch: AMD64
+            runner: windows-latest
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/download-artifact@v8
@@ -63,8 +75,8 @@ jobs:
         with:
           package-dir: dist/fast_molecular_rmsd-${{ needs.sdist.outputs.version }}.tar.gz
         env:
-          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
-          CIBW_BUILD: "cp3[0-9][0-9]-manylinux_*"
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_BUILD: "cp3[0-9][0-9]-${{ matrix.platform }}_*"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_TEST_COMMAND: >-
@@ -73,8 +85,8 @@ jobs:
             assert prefix_backend() == 'native'"
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-wheels-${{ matrix.arch }}
-          path: wheelhouse/*manylinux*${{ matrix.arch }}.whl
+          name: dist-wheels-${{ matrix.platform }}-${{ matrix.arch }}
+          path: wheelhouse/*.whl
           if-no-files-found: error
 
   publish:
