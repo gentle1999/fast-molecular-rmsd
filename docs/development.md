@@ -67,7 +67,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m benchmarks.pymatgen_compariso
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m benchmarks.pymatgen_comparison --genetic
 ```
 
-The README measurements used Python 3.11.15, NumPy 2.4.6, SciPy 1.17.1, pymatgen 2026.10.24 and
+The Kunpeng 920 measurements used Python 3.11.15, NumPy 2.4.6, SciPy 1.17.1, pymatgen 2026.10.24 and
 pymatgen-core 2026.10.31 on Linux aarch64. The script reads the original XYZ coordinates listed in the
 [UniTS fixture manifest](../tests/fixtures/units_k10/cases.json). Kabsch and Hungarian score every candidate.
 Brute-force uses the 20 cases marked `brute` (references 1716 and 2106, repeats 0–9).
@@ -80,9 +80,16 @@ in one warmed serial pass at the UniTS threshold of 0.5 Å with reflection disab
 or Hungarian fallback. Each attempted search counts toward elapsed time. The benchmark checks match
 presence for every candidate. For each successful search, it compares the library score with the
 smallest version-normalized RMSD returned by pymatgen.
-For the 200-candidate serial comparison, the full workflow, genetic search and remaining matcher
+For the Kunpeng 920 comparison, the full workflow, genetic search and remaining matcher
 benchmarks ran on Linux CPUs 19, 115 and 65 respectively, on three different sockets. Each benchmark
 scored the library and reference implementations serially on its assigned CPU with one BLAS thread.
+
+The Intel Core i7-14700K measurements used WSL2 (Linux x86-64), Python 3.14.0, NumPy 2.5.5,
+SciPy 1.18.1, pymatgen 2026.10.24 and pymatgen-core 2026.12.3. Each benchmark ran serially
+with the native prefix filter, one BLAS thread and CPU affinity set by `taskset`. The Kabsch,
+brute-force and Hungarian benchmarks ran on logical CPU 4. The full workflow and genetic search
+then ran concurrently on logical CPUs 4 and 8 respectively.
+
 [Benchmark source](../benchmarks/pymatgen_comparison.py)
 
 ### Real UniTS timeout cases
@@ -108,26 +115,38 @@ branches against independent pymatgen scores. [Fixture provenance and reference 
 
 ### Parallel scheduling
 
-Run the worker sweep and the scheduling comparison separately with the same BLAS settings:
+Run the worker sweep and the scheduling comparison separately with the same BLAS settings.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python examples/parallel.py --workers 2 4 8 --repeats 3
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python -m benchmarks.parallel_profile --workers 8
 ```
 
-The sweep times a serial batch of ten candidates per reference as its baseline. Each pool run submits
-all 200 candidates in a single ordered map, with each candidate paired with its own reference.
-The diagnostic first scores candidates individually to measure the spread
-within each group. For the 200 candidates, the 20 longest times (one per group) summed to 5.467 s. This estimates the
-minimum grouped runtime if candidate costs stay fixed and enough workers are available.
+Both scripts use the native prefix filter, `legacy_orientation=True`, reflection and no search
+time limit. The sweep uses a serial batch of ten candidates per reference as its baseline.
+Each pool run submits all 200 candidates in a single ordered map. Speedups use the median of
+three serial runs divided by the median for each pool configuration. On the Intel Core i7-14700K,
+WSL2 could schedule workers across all 28 logical CPUs. The serial baseline in this sweep was
+5.582 s. The separate single-CPU comparison with pymatgen used a single timed pass.
 
-The diagnostic then submitted the same 200 single-candidate tasks either in 20 groups or in one
-queue. Both schedules use a fresh pool and preserve candidate order. With eight processes, the
-grouped run spent 0.244 s before the first scored task and 0.236 s after the last. Submitting all
-tasks together saved 2.773 s overall and increased the mean CPU cores used for scoring from 3.05 to 5.14.
-With eight threads the corresponding saving was 1.490 s and mean scoring cores rose from 2.57 to 3.33.
-These diagnostic times are from one run per schedule. All four runs matched the serial scores
-within 1e-10 Å.
+The diagnostic first times candidates individually. Summing the longest candidate time in each
+of the 20 groups gives 1.692 s on Intel and 5.467 s on Kunpeng. This estimates the minimum
+grouped runtime if candidate costs stay fixed and enough workers are available.
+
+The diagnostic then compares waiting for each group to finish with submitting all candidates
+at once. Each cell below represents one run with eight workers and a fresh pool. All runs
+preserved candidate order and matched the serial scores within 1e-10 Å.
+
+| CPU | Pool | 20 groups (s) | One queue (s) | Mean CPU cores used, grouped → one queue |
+| --- | --- | ---: | ---: | ---: |
+| Intel Core i7-14700K | Processes | 2.335 | 1.428 | 3.12 → 5.13 |
+| Intel Core i7-14700K | Threads | 7.622 | 8.886 | 1.76 → 1.83 |
+| Kunpeng 920 | Processes | 6.814 | 4.041 | 3.05 → 5.14 |
+| Kunpeng 920 | Threads | 8.064 | 6.574 | 2.57 → 3.33 |
+
+On Kunpeng, the grouped process run spent 0.244 s before the first scored task and 0.236 s
+after the last. Submitting all tasks together saved 2.773 s with processes and 1.490 s with threads.
+On Intel, one queue saved 0.907 s with processes and took 1.264 s longer with threads.
 
 ## Origin and licensing
 
