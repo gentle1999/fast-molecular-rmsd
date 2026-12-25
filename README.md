@@ -74,8 +74,9 @@ np.testing.assert_allclose(scores, [0.0, 0.0], atol=1e-12)
 
 The original matcher swapped the two hydrogens after rotation. The corrected matcher expresses
 each geometry in a right-handed molecular frame, tries all four axis sign combinations that
-preserve handedness and keeps the lowest Kabsch RMSD. Set `allow_reflection=True` to include
-mirror images as well.
+preserve handedness and keeps the lowest Kabsch RMSD. For nearly symmetric molecules, it also
+tries frames defined by atom positions to avoid unstable principal axes. Set
+`allow_reflection=True` to include mirror images as well.
 
 Same-element matching uses atomic numbers and coordinates. It can pair atoms with different
 bonding environments. For a comparison with methods that preserve molecular connectivity,

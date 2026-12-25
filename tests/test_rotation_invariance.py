@@ -73,6 +73,78 @@ def test_historical_policy_is_explicit_and_identifiable():
     assert np.ptp(molecular_rmsd_many(target, poses, atoms, current)) < 1e-11
 
 
+def _ring(n, angle=0):
+    theta = np.arange(n) * 2 * np.pi / n + np.deg2rad(angle)
+    return np.column_stack((np.cos(theta), np.sin(theta), np.zeros(n)))
+
+
+def _benzene_pair(stretch):
+    ring = _ring(6)
+    ideal = np.vstack((1.4 * ring, 2.48 * ring))
+    moving = ideal + np.random.default_rng(123).normal(scale=0.005, size=ideal.shape)
+    return np.repeat([6, 1], 6), ideal * [1 + stretch, 1, 1], moving
+
+
+@pytest.mark.parametrize("stretch", [0, 0.002])
+def test_near_symmetric_benzene(stretch):
+    from fast_molecular_rmsd.rmsd import _scores
+    from fast_molecular_rmsd.rmsd_elements import MASSES
+
+    atoms, ref, moving = _benzene_pair(stretch)
+    # Use the same mass centering as the Hungarian fit for a known feasible assignment.
+    p, q = (x - np.average(x, axis=0, weights=MASSES[atoms]) for x in (moving, ref))
+    bound = _scores(p, q)
+    rotations = Rotation.random(8, random_state=7).as_matrix()
+    poses = moving[[2, 4, 5, 1, 0, 3, 7, 10, 8, 11, 6, 9]] @ rotations
+    for policy in (RMSDPolicy(False, True, "hungarian"), RMSDPolicy(False, True, timeout=0)):
+        scores = molecular_rmsd_many(ref @ rotations[0], poses, atoms, policy)
+        assert 0 < scores.max() <= bound + 1e-10
+        np.testing.assert_allclose(scores, scores[0], atol=1e-10, rtol=0)
+
+
+def test_equal_radius_anchors_ignore_site_order():
+    # A triangle and a square share an axis but have no common nontrivial rotational symmetry.
+    ref = np.vstack((_ring(3), _ring(4, 50)))
+    atoms = np.array([6, 6, 6, 1, 1, 1, 1])
+    poses = ref[[1, 2, 0, 3, 4, 5, 6]] @ Rotation.random(8, random_state=15).as_matrix()
+    scores = molecular_rmsd_many(ref, poses, atoms, RMSDPolicy(False, True, "hungarian"))
+    np.testing.assert_allclose(scores, 0, atol=1e-10)
+
+
+def test_perturbed_methane():
+    ref = np.array([[0, 0, 0], [1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]) * 1.09 / np.sqrt(3)
+    moving = ref + np.random.default_rng(13).normal(scale=0.002, size=ref.shape)
+    poses = moving[[0, 2, 1, 3, 4]] @ Rotation.random(8, random_state=41).as_matrix()
+    scores = molecular_rmsd_many(ref, poses, [6, 1, 1, 1, 1], RMSDPolicy(False, True, "hungarian"))
+    assert 0 < scores.max() < 0.01
+    np.testing.assert_allclose(scores, scores[0], atol=1e-10, rtol=0)
+
+
+def test_tensor_near_symmetric_benzene():
+    torch = pytest.importorskip("torch")
+    from fast_molecular_rmsd.torch_assignment import hungarian_batch
+
+    atoms, ref, moving = _benzene_pair(0.002)
+    for dtype in (torch.float32, torch.float64):
+        p, q = (torch.tensor(x, dtype=dtype) for x in (moving, ref))
+        score = hungarian_batch(p, q, torch.zeros(len(p), dtype=torch.long), atoms, 1, False)
+        assert 0 < score.item() < 0.02
+
+
+def test_tensor_tied_anchor_rotations():
+    torch = pytest.importorskip("torch")
+    from fast_molecular_rmsd.torch_assignment import hungarian_batch
+
+    ref = np.vstack((_ring(3), _ring(4, 50)))
+    p, q = Rotation.random(32, random_state=123).as_matrix().reshape(2, 16, 3, 3)
+    atoms = np.tile([6, 6, 6, 1, 1, 1, 1], 16)
+    pred = torch.tensor(ref[[1, 2, 0, 3, 4, 5, 6]] @ p, dtype=torch.float32)
+    target = torch.tensor(ref @ q, dtype=torch.float32)
+    ids = torch.arange(16).repeat_interleave(7)
+    scores = hungarian_batch(pred.flatten(0, 1), target.flatten(0, 1), ids, atoms, 16, False)
+    assert scores.max() < 1e-6
+
+
 @pytest.mark.parametrize("reflect", [False, True])
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_tensor_assignment_invariant_with_mixed_frames(device, reflect):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from itertools import islice, permutations, product, repeat
 from math import factorial, prod
@@ -164,21 +164,33 @@ def _legacy_hungarian(pred, centered_reference, reference_axis, weights, groups)
 # A right-handed frame has four possible choices of principal-axis signs.
 # Reflection, if requested, is a separate trial in the caller.
 _PROPER_SIGNS = ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
+# A small gap triggers extra assignments. It never discards a resolved principal frame.
+_NEAR_MOMENT_GAP = 0.01
 
 
-def _anchor_frame(xyz):
+def _anchor_frame(xyz, atoms):
     """Resolve repeated moments using molecular directions, never laboratory axes."""
+
+    radius = np.linalg.norm(xyz, axis=1).max()
+    if not radius:
+        return np.zeros_like(xyz)
+
+    def environment(i):
+        # Quantize only the tie key so rotations of FP32 inputs keep the same anchors.
+        distances = np.linalg.norm(xyz - xyz[i], axis=1) / radius
+        return tuple(distances[np.lexsort((distances, atoms))].round(5))
 
     def longest(rows):
         lengths = np.linalg.norm(rows, axis=1)
         length = lengths.max()
-        # Keep the first site in an exact tie despite roundoff from a rotation.
-        i = np.argmax(lengths >= length * (1 - 1e-12))
+        if length == 0:
+            return rows[0], length
+        tied = np.flatnonzero(lengths >= length * (1 - 1e-6))
+        tied = tied[atoms[tied] == atoms[tied].max()]
+        i = tied[0] if len(tied) == 1 else min(tied, key=environment)
         return rows[i], lengths[i]
 
     first, scale = longest(xyz)
-    if not scale:
-        return np.zeros_like(xyz)
     x = first / scale
     along = xyz @ x
     second, length = longest(xyz - along[:, None] * x)
@@ -189,13 +201,27 @@ def _anchor_frame(xyz):
     return xyz @ np.column_stack((x, np.cross(z, x), z))
 
 
-def _principal_coordinates(xyz, weights):
-    """Express mass-centered sites in a proper molecular frame, up to even sign flips."""
-    values, basis = np.linalg.eigh((xyz.T * weights) @ xyz)
-    if np.min(np.diff(values)) <= np.sqrt(np.finfo(float).eps) * values[-1]:
-        return _anchor_frame(xyz)
-    x, y = basis[:, 2], basis[:, 1]
-    return xyz @ np.column_stack((x, y, np.cross(x, y)))
+class _MolecularFrame:
+    """Reuse the reference axes and lazily compute its alternative frame once per batch."""
+
+    def __init__(self, xyz, weights, atoms):
+        self.xyz = xyz
+        self.atoms = atoms
+        values, basis = np.linalg.eigh((xyz.T * weights) @ xyz)
+        gap = np.min(np.diff(values))
+        # Covariance and inertia have the same absolute gaps. The largest moment
+        # of inertia is the sum of the two largest covariance eigenvalues.
+        self.near = gap <= _NEAR_MOMENT_GAP * (values[1] + values[2])
+        self.degenerate = gap <= np.sqrt(np.finfo(float).eps) * values[2]
+        if self.degenerate:
+            self.primary = self.anchored
+        else:
+            x, y = basis[:, 2], basis[:, 1]
+            self.primary = xyz @ np.column_stack((x, y, np.cross(x, y)))
+
+    @cached_property
+    def anchored(self):
+        return _anchor_frame(self.xyz, self.atoms)
 
 
 def _hungarian(pred, reference, target_frame, weights, groups):
@@ -203,16 +229,22 @@ def _hungarian(pred, reference, target_frame, weights, groups):
     from scipy.spatial.distance import cdist
 
     centered = pred - np.average(pred, axis=0, weights=weights)
-    local = _principal_coordinates(centered, weights)
-    trials = local[None] * np.asarray(_PROPER_SIGNS)[:, None]
-    orders = np.tile(np.arange(len(pred)), (len(trials), 1))
-    for group in groups:
-        if len(group) < 2:
-            continue
-        for order, pose in zip(orders, trials, strict=True):
-            cost = cdist(target_frame[group], pose[group])
-            # Keep exact symmetry ties stable. Only assignment costs are rounded.
-            order[group] = group[linear_sum_assignment(cost.round(11))[1]]
+    moving = _MolecularFrame(centered, weights, target_frame.atoms)
+    pairs = [(moving.primary, target_frame.primary)]
+    if (moving.near or target_frame.near) and not (moving.degenerate and target_frame.degenerate):
+        # A small perturbation can rotate the eigenvectors of only one input.
+        # Use the same alternative construction on both sides of the comparison.
+        pairs.append((moving.anchored, target_frame.anchored))
+    orders = np.tile(np.arange(len(pred)), (len(pairs), len(_PROPER_SIGNS), 1))
+    for (local, target), block in zip(pairs, orders, strict=True):
+        trials = local[None] * np.asarray(_PROPER_SIGNS)[:, None]
+        for group in groups:
+            if len(group) < 2:
+                continue
+            for order, pose in zip(block, trials, strict=True):
+                cost = cdist(target[group], pose[group])
+                # Keep exact symmetry ties stable. Only assignment costs are rounded.
+                order[group] = group[linear_sum_assignment(cost.round(11))[1]]
     return float(_scores(centered[orders], reference).min())
 
 
@@ -321,7 +353,7 @@ def _many_array(reference, candidates, atoms, policy, branches=None):
         frame = _axis(mass_centered, weights)
         assign = _legacy_hungarian
     else:
-        frame = _principal_coordinates(mass_centered, weights)
+        frame = _MolecularFrame(mass_centered, weights, atoms)
         assign = _hungarian
     genetic_search = _prepare_genetic(q, ps, atoms, by_element) if policy.matcher == "units-upstream" else None
     for i, xyz in enumerate(ps):

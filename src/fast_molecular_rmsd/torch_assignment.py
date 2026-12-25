@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from .rmsd import _PROPER_SIGNS
+from .rmsd import _NEAR_MOMENT_GAP, _PROPER_SIGNS
 from .rmsd_elements import MASSES
 
 
@@ -65,7 +65,8 @@ def _principal(coords, weights):
         values, basis = torch.linalg.eigh(covariance)
         values, basis = values.flip(-1), basis.flip(-1)
     gaps = values[:, :-1] - values[:, 1:]
-    unresolved = gaps.amin(-1) <= torch.finfo(coords.dtype).eps ** 0.5 * values[:, 0]
+    # Near-degenerate cases also need paired anchor trials in the FP64 CPU path.
+    unresolved = gaps.amin(-1) <= _NEAR_MOMENT_GAP * (values[:, 0] + values[:, 1])
     x, y = basis[..., 0], basis[..., 1]
     return torch.stack((x, y, torch.cross(x, y, dim=-1)), dim=-1), unresolved
 
