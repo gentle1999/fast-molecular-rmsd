@@ -53,13 +53,17 @@ so they may exchange atoms with different bonding environments.
 
 ### Orientation and reproducibility
 
-Both `matcher="hungarian"` and the UniTS Hungarian fallback express each mass-centered geometry
-in a right-handed principal frame. The matcher tries all four proper axis sign choices, assigns
-atoms within each element and keeps the smallest Kabsch RMSD. With `allow_reflection=True` it
-also tries the four mirrored orientations. For repeated principal moments, the farthest site
-and the site farthest from its axis define the frame. Ties follow input order. Linear molecules
-need only one axis. FP64 assignment costs are rounded to 11 decimal places to stabilize symmetry
-ties. The final fit uses unrounded coordinates.
+Both `matcher="hungarian"` and the UniTS Hungarian fallback try the four proper sign choices
+of a right-handed molecular frame. Small distortions can rotate the principal axes when two
+moments are close. If the gap in either structure is at most 1% of its largest moment, the
+matcher also compares both structures in frames defined by the farthest site and the
+site farthest from its axis. For repeated moments this frame replaces the ambiguous principal
+frame. Ties favor the higher atomic number, then the sorted distances to sites of each element.
+Sites with identical keys still follow input order. Linear molecules need only one axis.
+
+Each frame pair gives four assignments, or eight with `allow_reflection=True`. The matcher
+keeps the smallest Kabsch RMSD. FP64 assignment costs are rounded to 11 decimal places to
+stabilize symmetry ties. The final fit uses unrounded coordinates.
 
 Tensor candidates can run ordered fits and explicit Hungarian matching on an accelerator.
 Ambiguous frames are resolved on CPU in FP64. UniTS prefix scoring also uses CPU FP64.

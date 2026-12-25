@@ -113,7 +113,7 @@ def test_npu_hungarian_with_resolved_and_degenerate_axes(reflect):
     atoms = np.full(len(sites), 6)
     rotation = Rotation.from_rotvec([0.8, 1.3, -0.5]).as_matrix()
     order = rng.permutation(len(sites))
-    gaps = np.array([0.2, 0.0, 1e-7, 1e-5, 0.01])
+    gaps = np.array([0.2, 0.0, 1e-7, 0.005, 0.02])
     q = (sites * np.stack([1 + gaps, np.ones_like(gaps), 1 - gaps], axis=-1)[:, None]).astype("f")
     # Only the moving structure is degenerate in one graph and only the target in another.
     p = (q[[2, 4, 0, 3, 4]][:, order] @ rotation).astype("f")
