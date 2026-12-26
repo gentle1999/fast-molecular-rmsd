@@ -168,8 +168,8 @@ _PROPER_SIGNS = ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
 _NEAR_MOMENT_GAP = 0.01
 
 
-def _anchor_frame(xyz, atoms):
-    """Resolve repeated moments using molecular directions, never laboratory axes."""
+def _anchor_frame(xyz, atoms, axis=None):
+    """Anchor a frame on a supplied principal axis or the farthest site."""
 
     radius = np.linalg.norm(xyz, axis=1).max()
     if not radius:
@@ -190,11 +190,14 @@ def _anchor_frame(xyz, atoms):
         i = tied[0] if len(tied) == 1 else min(tied, key=environment)
         return rows[i], lengths[i]
 
-    first, scale = longest(xyz)
-    x = first / scale
+    if axis is None:
+        first, scale = longest(xyz)
+        x = first / scale
+    else:
+        x = axis
     along = xyz @ x
     second, length = longest(xyz - along[:, None] * x)
-    if length <= scale * 1e-12:
+    if length <= radius * 1e-12:
         return np.column_stack((along, np.zeros((len(xyz), 2))))
     z = np.cross(x, second)
     z /= np.linalg.norm(z)
@@ -202,26 +205,34 @@ def _anchor_frame(xyz, atoms):
 
 
 class _MolecularFrame:
-    """Reuse the reference axes and lazily compute its alternative frame once per batch."""
+    """Reuse the reference axes and its alternative frames across the batch."""
 
     def __init__(self, xyz, weights, atoms):
         self.xyz = xyz
         self.atoms = atoms
+        self._projected = {}
         values, basis = np.linalg.eigh((xyz.T * weights) @ xyz)
-        gap = np.min(np.diff(values))
+        # Put axes and gaps in order of increasing inertia.
+        self.axes = basis[:, ::-1]
+        gaps = np.diff(values)[::-1]
         # Covariance and inertia have the same absolute gaps. The largest moment
         # of inertia is the sum of the two largest covariance eigenvalues.
-        self.near = gap <= _NEAR_MOMENT_GAP * (values[1] + values[2])
-        self.degenerate = gap <= np.sqrt(np.finfo(float).eps) * values[2]
+        self.close = gaps <= _NEAR_MOMENT_GAP * (values[1] + values[2])
+        self.degenerate = gaps.min() <= np.sqrt(np.finfo(float).eps) * values[2]
         if self.degenerate:
             self.primary = self.anchored
         else:
-            x, y = basis[:, 2], basis[:, 1]
+            x, y = self.axes[:, :2].T
             self.primary = xyz @ np.column_stack((x, y, np.cross(x, y)))
 
     @cached_property
     def anchored(self):
         return _anchor_frame(self.xyz, self.atoms)
+
+    def with_axis(self, index):
+        if index not in self._projected:
+            self._projected[index] = _anchor_frame(self.xyz, self.atoms, self.axes[:, index])
+        return self._projected[index]
 
 
 def _hungarian(pred, reference, target_frame, weights, groups):
@@ -231,10 +242,16 @@ def _hungarian(pred, reference, target_frame, weights, groups):
     centered = pred - np.average(pred, axis=0, weights=weights)
     moving = _MolecularFrame(centered, weights, target_frame.atoms)
     pairs = [(moving.primary, target_frame.primary)]
-    if (moving.near or target_frame.near) and not (moving.degenerate and target_frame.degenerate):
+    xy, yz = moving.close | target_frame.close
+    if (xy or yz) and not (moving.degenerate and target_frame.degenerate):
         # A small perturbation can rotate the eigenvectors of only one input.
         # Use the same alternative construction on both sides of the comparison.
         pairs.append((moving.anchored, target_frame.anchored))
+    if xy != yz:
+        # One close pair leaves a common isolated axis. Resolve only its transverse
+        # plane from projected sites, even if just one molecule is symmetric.
+        axis = 2 if xy else 0
+        pairs.append((moving.with_axis(axis), target_frame.with_axis(axis)))
     orders = np.tile(np.arange(len(pred)), (len(pairs), len(_PROPER_SIGNS), 1))
     for (local, target), block in zip(pairs, orders, strict=True):
         trials = local[None] * np.asarray(_PROPER_SIGNS)[:, None]
