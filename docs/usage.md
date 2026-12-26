@@ -58,10 +58,14 @@ of a right-handed molecular frame. Small distortions can rotate the principal ax
 moments are close. If the gap in either structure is at most 1% of its largest moment, the
 matcher also compares both structures in frames defined by the farthest site and the
 site farthest from its axis. For repeated moments this frame replaces the ambiguous principal
-frame. Ties favor the higher atomic number, then the sorted distances to sites of each element.
+frame. If only one pair of moments is close across both inputs, a further trial preserves
+the isolated principal axis and projects the sites onto the plane perpendicular to it.
+This covers both oblate and prolate symmetric tops. Ties favor the higher atomic number,
+then the sorted distances to sites of each element.
 Sites with identical keys still follow input order. Linear molecules need only one axis.
 
-Each frame pair gives four assignments, or eight with `allow_reflection=True`. The matcher
+The matcher tries up to three frame pairs. Each pair gives four assignments, or eight
+with `allow_reflection=True`. The matcher
 keeps the smallest Kabsch RMSD. FP64 assignment costs are rounded to 11 decimal places to
 stabilize symmetry ties. The final fit uses unrounded coordinates.
 

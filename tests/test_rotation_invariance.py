@@ -1,5 +1,7 @@
 """Independent rigid motions must preserve same-element RMSD, even after pruning."""
 
+from itertools import permutations
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -83,6 +85,51 @@ def _benzene_pair(stretch):
     ideal = np.vstack((1.4 * ring, 2.48 * ring))
     moving = ideal + np.random.default_rng(123).normal(scale=0.005, size=ideal.shape)
     return np.repeat([6, 1], 6), ideal * [1 + stretch, 1, 1], moving
+
+
+def _symmetric_top(name):
+    ring = _ring(3)
+    if name == "ammonia":
+        return np.array([7, 1, 1, 1]), np.vstack(([0, 0, 0.38], 0.94 * ring))
+    if name == "ethane":
+        end = [0, 0, 0.77]
+        return np.repeat([6, 1], [2, 6]), np.vstack(
+            (end, np.negative(end), 1.026 * ring + [0, 0, 1.134], 1.026 * _ring(3, 60) - [0, 0, 1.134])
+        )
+    return np.repeat([6, 1], [3, 6]), np.vstack((0.873 * ring, 1.45 * ring + [0, 0, 0.91], 1.45 * ring - [0, 0, 0.91]))
+
+
+@pytest.mark.parametrize("name", ["cyclopropane", "ammonia", "ethane"])
+def test_symmetric_top_against_perturbed_copy(name):
+    from fast_molecular_rmsd.rmsd import _scores
+    from fast_molecular_rmsd.rmsd_elements import MASSES
+
+    atoms, ref = _symmetric_top(name)
+    moving = ref + np.random.default_rng(7).normal(scale=0.005, size=ref.shape)
+    p, q = (x - np.average(x, axis=0, weights=MASSES[atoms]) for x in (moving, ref))
+    # Exhaustive oracle with the same mass centering as the Hungarian matcher.
+    orders = np.array(
+        [a + b for a in permutations(np.flatnonzero(atoms != 1)) for b in permutations(np.flatnonzero(atoms == 1))]
+    )
+    expected = _scores(p[orders], q).min()
+    rotations = Rotation.random(8, random_state=71).as_matrix()
+    policy = RMSDPolicy(False, True, "hungarian")
+    for target, other in ((ref, moving), (moving, ref)):
+        poses = other[orders[np.linspace(0, len(orders) - 1, len(rotations), dtype=int)]]
+        scores = molecular_rmsd_many(target @ rotations[-1], poses @ rotations, atoms, policy)
+        np.testing.assert_allclose(scores, expected, atol=1e-10, rtol=0)
+
+
+def test_tensor_symmetric_top():
+    torch = pytest.importorskip("torch")
+    from fast_molecular_rmsd.torch_assignment import hungarian_batch
+
+    atoms, ref = _symmetric_top("cyclopropane")
+    moving = ref + np.random.default_rng(7).normal(scale=0.005, size=ref.shape)
+    for dtype in (torch.float32, torch.float64):
+        p, q = (torch.tensor(x, dtype=dtype) for x in (moving, ref))
+        score = hungarian_batch(p, q, torch.zeros(len(p), dtype=torch.long), atoms, 1, False)
+        assert score.item() == pytest.approx(0.007600538823, abs=1e-6)
 
 
 @pytest.mark.parametrize("stretch", [0, 0.002])
